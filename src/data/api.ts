@@ -288,6 +288,12 @@ export const api = {
       "PATCH",
       body,
     ),
+  renderAck: (id: string, eventId: string, event_version: number) =>
+    request<unknown>(
+      `/sessions/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/render-ack`,
+      "POST",
+      { event_version },
+    ),
   labels: (datasetId: string, signal?: AbortSignal) =>
     request<ExperimentLabel[]>(
       `/datasets/${encodeURIComponent(datasetId)}/labels`,

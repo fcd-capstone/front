@@ -35,7 +35,7 @@ test("API replay controls, quality states, stale SSE exclusion and safe failures
     end_ts: start + 3600,
     generation,
     analysis_status: "disabled",
-    analysis_reason: "analysis_not_implemented",
+    analysis_reason: "rules_not_configured",
   });
   const snapshot = () => ({
     session_id: "session-1",
@@ -115,7 +115,7 @@ test("API replay controls, quality states, stale SSE exclusion and safe failures
     if (path === "/health")
       return send({
         status: "ok",
-        version: "0.2.0",
+        version: "0.4.0",
         capabilities: {
           live: false,
           replay: true,
@@ -183,6 +183,9 @@ test("API replay controls, quality states, stale SSE exclusion and safe failures
     page.getByRole("heading", { name: "작업환경 관제", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "새 세션 생성", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "현재 세션의 분석이 비활성화되어 있습니다",
+  );
   await expect(
     page.getByRole("group", { name: "선택한 측정 시각", exact: true }),
   ).toContainText("2026. 11. 18. · KST");

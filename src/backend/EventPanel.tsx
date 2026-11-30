@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { ChevronRight, Check, ShieldCheck } from "lucide-react";
-import { ApiError, type AnalysisEvent, type HandlingStatus } from "../data/api";
+import {
+  api,
+  ApiError,
+  type AnalysisEvent,
+  type HandlingStatus,
+} from "../data/api";
 import {
   causeNames,
   endReasons,
@@ -22,6 +27,8 @@ export default function EventPanel({
   busy,
   onSelect,
   selectedId,
+  newAlert,
+  renderedAlerts,
   compact = false,
 }: {
   model: EventModel;
@@ -30,6 +37,8 @@ export default function EventPanel({
   busy: boolean;
   onSelect: (id: string) => void;
   selectedId: string | null;
+  newAlert: AnalysisEvent | null;
+  renderedAlerts: { current: Set<string> };
   compact?: boolean;
 }) {
   const [filter, setFilter] = useState("전체");
@@ -38,6 +47,66 @@ export default function EventPanel({
       (!compact || e.lifecycle === "active") &&
       (compact || filter === "전체" || e.handling_status === filter),
   );
+  useEffect(() => {
+    if (
+      !compact ||
+      !enabled ||
+      busy ||
+      model.events.isPending ||
+      model.events.isError
+    )
+      return;
+    const activeEvents = (model.events.data || []).filter(
+      (event) => event.lifecycle === "active",
+    );
+    let firstFrame = 0;
+    let secondFrame = 0;
+    let scheduled = false;
+    const scheduleAcks = () => {
+      if (
+        scheduled ||
+        document.visibilityState !== "visible" ||
+        !document.hasFocus()
+      )
+        return;
+      scheduled = true;
+      firstFrame = requestAnimationFrame(() => {
+        secondFrame = requestAnimationFrame(() => {
+          scheduled = false;
+          if (
+            document.visibilityState !== "visible" ||
+            !document.hasFocus()
+          )
+            return;
+          for (const event of activeEvents) {
+            const key = `${event.session_id}:${event.id}:${event.version}`;
+            if (renderedAlerts.current.has(key)) continue;
+            renderedAlerts.current.add(key);
+            void api
+              .renderAck(event.session_id, event.id, event.version)
+              .catch(() => undefined);
+          }
+        });
+      });
+    };
+    scheduleAcks();
+    document.addEventListener("visibilitychange", scheduleAcks);
+    window.addEventListener("focus", scheduleAcks);
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+      document.removeEventListener("visibilitychange", scheduleAcks);
+      window.removeEventListener("focus", scheduleAcks);
+    };
+  }, [
+    busy,
+    compact,
+    enabled,
+    model.events.data,
+    model.events.isError,
+    model.events.isPending,
+    renderedAlerts,
+  ]);
   return (
     <section className={styles.panel}>
       <div className={styles.panelHeading}>
@@ -64,9 +133,17 @@ export default function EventPanel({
         )}
       </div>
       {!enabled ? (
-        <div className={styles.empty}>
+        <div className={styles.empty} role="status">
           <ShieldCheck size={28} />
-          <strong>현재 세션의 분석이 비활성화되어 있습니다</strong>
+          <strong>
+            {reason.startsWith("세션을 생성하면")
+              ? "세션을 생성하기 전입니다"
+              : reason.includes("만료")
+                ? "재생 세션이 만료되었습니다"
+                : reason.includes("지원하지 않습니다")
+                  ? "이벤트 조회를 지원하지 않는 서버입니다"
+                  : "현재 세션의 분석이 비활성화되어 있습니다"}
+          </strong>
           <p>
             {reason}
             <br />
@@ -81,7 +158,7 @@ export default function EventPanel({
           <button onClick={() => void model.events.refetch()}>다시 조회</button>
         </div>
       ) : !events.length ? (
-        <div className={styles.empty}>
+        <div className={styles.empty} role="status">
           <strong>표시할 이벤트가 없습니다</strong>
           <p>
             규칙 준비 상태·관찰 구간을 확인하세요. 정상 판정을 의미하지
@@ -90,50 +167,91 @@ export default function EventPanel({
         </div>
       ) : (
         <>
+          {compact && newAlert && (
+            <div
+              className={styles.newAlert}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <strong>새 이상 알림</strong>
+              <span>
+                {causeNames[newAlert.cause] || newAlert.cause} ·{" "}
+                {newAlert.node_ids.join(", ")} ·{" "}
+                {stamp(newAlert.detected_ts)}
+              </span>
+            </div>
+          )}
           <div className={styles.tableWrap}>
             <table>
               <thead>
                 <tr>
                   <th>추정 원인</th>
-                  <th>발생 시각 (KST)</th>
+                  <th>감지 시각 (KST)</th>
                   <th>이상 상태</th>
-                  <th>설정 점수</th>
+                  <th>우선순위 · 설정 점수</th>
                   <th>처리 상태</th>
                   <th>상세</th>
                 </tr>
               </thead>
               <tbody>
                 {events.map((e) => (
-                  <tr key={e.id}>
-                    <td>
-                      {causeNames[e.cause] || e.cause}
-                      <small className={styles.eventNodes}>
-                        {e.node_ids.join(", ")}
-                      </small>
-                    </td>
-                    <td>{stamp(e.started_ts)}</td>
-                    <td>
-                      {e.lifecycle === "active" ? "이상 지속" : "이상 종료"}
-                    </td>
-                    <td className={styles.amberText}>
-                      {e.priority.score}
-                      <small className={styles.eventNodes}>검증 전 설정</small>
-                    </td>
-                    <td>
-                      <span className={styles.stateBadge}>
-                        {handlingNames[e.handling_status]}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        className={styles.textButton}
-                        disabled={model.report.isPending}
-                        onClick={() => onSelect(e.id)}
-                      >
-                        상세 보기 <ChevronRight size={14} />
-                      </button>
-                    </td>
-                  </tr>
+                  <Fragment key={e.id}>
+                    <tr>
+                      <td>
+                        {causeNames[e.cause] || e.cause}
+                        <small className={styles.eventNodes}>
+                          {e.node_ids.join(", ")}
+                        </small>
+                      </td>
+                      <td>{stamp(e.detected_ts)}</td>
+                      <td>
+                        {e.lifecycle === "active" ? "이상 지속" : "이상 종료"}
+                      </td>
+                      <td className={styles.amberText}>
+                        {e.priority.score}
+                        <small className={styles.eventNodes}>
+                          {e.priority.level} · 검증 전 설정
+                        </small>
+                      </td>
+                      <td>
+                        <span className={styles.stateBadge}>
+                          {handlingNames[e.handling_status]}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          className={styles.textButton}
+                          disabled={model.report.isPending}
+                          onClick={() => onSelect(e.id)}
+                        >
+                          상세 보기 <ChevronRight size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td colSpan={6} className={styles.alertEvidence}>
+                        <div>
+                          <strong>근거</strong>
+                          <span>
+                            {e.evidence.length
+                              ? e.evidence
+                                  .map((item) => item.description)
+                                  .join(" · ")
+                              : "제공된 근거가 없습니다."}
+                          </span>
+                        </div>
+                        <div>
+                          <strong>권장 조치</strong>
+                          <span>
+                            {e.recommended_actions.length
+                              ? e.recommended_actions.join(" · ")
+                              : "제공된 권장 조치가 없습니다."}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

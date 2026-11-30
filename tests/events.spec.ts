@@ -314,3 +314,190 @@ test("v0.4 events, version-conflict recovery, report persistence and labels", as
     ),
   ).toBe(true);
 });
+
+test("dashboard alerts use event data, dedupe polling and tolerate missing render ACK", async ({
+  page,
+}) => {
+  const ackBodies: Record<string, unknown>[] = [];
+  let eventRequests = 0;
+  await page.addInitScript(() => {
+    class TestEventSource extends EventTarget {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        super();
+        (window as unknown as { streams: TestEventSource[] }).streams.push(
+          this,
+        );
+        setTimeout(() => this.onopen?.(), 10);
+      }
+      close() {}
+    }
+    (window as unknown as { streams: TestEventSource[] }).streams = [];
+    window.EventSource = TestEventSource as unknown as typeof EventSource;
+  });
+  const activeEvent = {
+    id: "alert-1",
+    session_id: "alert-session",
+    generation: 1,
+    version: 3,
+    node_ids: ["node-a", "node-b"],
+    cause: "external_inflow",
+    decision_status: "anomaly",
+    confidence: null,
+    confidence_kind: "none",
+    method: "rule",
+    rule_id: "pm-rise",
+    rule_version: "test-unvalidated",
+    rule_sha256: null,
+    validation_status: "unvalidated",
+    started_ts: start,
+    detected_ts: start + 75,
+    ended_ts: null,
+    lifecycle: "active",
+    end_reason: null,
+    handling_status: "new",
+    priority: {
+      score: 72,
+      level: "high",
+      basis: "configured_unvalidated",
+      components: [],
+    },
+    evidence: [
+      {
+        sensor: "pm25",
+        node: "node-a",
+        feature: "delta",
+        observed_value: 80,
+        unit: null,
+        description: "node-a PM2.5 상승 조건 충족",
+      },
+    ],
+    recommended_actions: ["외부 유입 경로를 확인하세요."],
+    reports: [],
+    updated_at: start + 75,
+  };
+  await page.route(`${base}/**`, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace("/api/v1", "");
+    const send = (data: unknown, code = 200) =>
+      route.fulfill({ status: code, json: { data } });
+    if (path === "/health")
+      return send({
+        status: "ok",
+        version: "0.4.0",
+        capabilities: {
+          live: false,
+          replay: true,
+          analysis: true,
+          labels: true,
+        },
+      });
+    if (path === "/datasets")
+      return send([
+        {
+          id: "3",
+          name: "experiment.csv",
+          kind: "experiment",
+          start_ts: start,
+          end_ts: start + 3600,
+        },
+      ]);
+    if (path === "/sessions" && request.method() === "POST")
+      return send({
+        id: "alert-session",
+        dataset_id: "3",
+        mode: "replay",
+        state: "paused",
+        speed: 1,
+        virtual_ts: start,
+        start_ts: start,
+        end_ts: start + 3600,
+        generation: 1,
+        analysis_status: "ready",
+        analysis_reason: "unvalidated_rules",
+      }, 201);
+    if (path.endsWith("/snapshot"))
+      return send({
+        session_id: "alert-session",
+        generation: 1,
+        mode: "replay",
+        as_of_ts: start,
+        nodes: {
+          "node-a": {
+            node: "node-a",
+            last_sample_ts: null,
+            connection: "unknown",
+            replay_data_state: "not_started",
+            metrics: {},
+          },
+          "node-b": {
+            node: "node-b",
+            last_sample_ts: null,
+            connection: "unknown",
+            replay_data_state: "not_started",
+            metrics: {},
+          },
+        },
+        analysis: {
+          status: "ready",
+          decision_status: "anomaly",
+          cause: "external_inflow",
+          confidence: null,
+          validation_status: "unvalidated",
+          method: "rule",
+        },
+        active_event_count: 1,
+      });
+    if (path.endsWith("/series")) return send({ points: [] });
+    if (path.endsWith("/render-ack")) {
+      ackBodies.push(request.postDataJSON());
+      return route.fulfill({ status: 404, json: { detail: "Not Found" } });
+    }
+    if (path.endsWith("/events")) {
+      eventRequests++;
+      return send([activeEvent]);
+    }
+    return send({
+      id: "alert-session",
+      dataset_id: "3",
+      mode: "replay",
+      state: "paused",
+      speed: 1,
+      virtual_ts: start,
+      start_ts: start,
+      end_ts: start + 3600,
+      generation: 1,
+      analysis_status: "ready",
+      analysis_reason: "unvalidated_rules",
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "새 세션 생성", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("새 이상 알림");
+  await expect(page.getByRole("status")).toContainText("외부 환경 유입");
+  await expect(page.getByRole("status")).toContainText("node-a, node-b");
+  await expect(page.getByText("PM2.5 상승 조건 충족")).toBeVisible();
+  await expect(page.getByText("외부 유입 경로를 확인하세요.")).toBeVisible();
+  await expect(page.getByText("72", { exact: true })).toBeVisible();
+  await expect(page.getByText("high · 검증 전 설정", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => ackBodies.length)
+    .toBe(1);
+  expect(ackBodies[0]).toEqual({ event_version: 3 });
+  await page.evaluate(() => {
+    const streams = (window as unknown as {
+      streams: { onerror?: () => void; onopen?: () => void }[];
+    }).streams;
+    streams.at(-1)?.onerror?.();
+    streams.at(-1)?.onopen?.();
+  });
+  await expect(page.getByText(/SSE 연결 ·/)).toBeVisible();
+  await page.waitForTimeout(1200);
+  await expect(
+    page.getByRole("status").filter({ hasText: "새 이상 알림" }),
+  ).toHaveCount(1);
+  expect(eventRequests).toBeGreaterThan(1);
+  expect(ackBodies).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

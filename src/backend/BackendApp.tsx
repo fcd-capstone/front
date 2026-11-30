@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bell,
@@ -16,7 +16,12 @@ import {
   Square,
   Waves,
 } from "lucide-react";
-import { apiBase, type SeriesSensor, type Quality } from "../data/api";
+import {
+  apiBase,
+  type AnalysisEvent,
+  type SeriesSensor,
+  type Quality,
+} from "../data/api";
 import { metrics } from "../domain/sensors";
 import type { Metric, NodeId } from "../domain/types";
 import { useReplay } from "./useReplay";
@@ -95,11 +100,36 @@ export default function BackendApp() {
     analysisEnabled,
     selectedEventId,
   );
+  const [newAlert, setNewAlert] = useState<AnalysisEvent | null>(null);
+  const notifiedAlerts = useRef(new Set<string>());
+  const renderedAlerts = useRef(new Set<string>());
+  useEffect(() => {
+    if (!analysisEnabled || !session?.id) return;
+    for (const event of eventModel.events.data || []) {
+      if (event.lifecycle !== "active") continue;
+      const key = `${event.session_id}:${event.id}:${event.version}`;
+      if (notifiedAlerts.current.has(key)) continue;
+      notifiedAlerts.current.add(key);
+      setNewAlert(event);
+    }
+  }, [
+    analysisEnabled,
+    eventModel.events.data,
+    session?.generation,
+    session?.id,
+  ]);
   const busy = operation.isPending || eventModel.report.isPending;
   const analysisState = analysisLabel(
     sessionGone ? undefined : session,
     sessionGone ? undefined : snapshot,
   );
+  const eventReason = sessionGone
+    ? "세션이 만료되어 이벤트를 조회할 수 없습니다."
+    : !session
+      ? analysisState.description
+      : !eventsSupported
+        ? "현재 서버 버전은 이벤트 조회를 지원하지 않습니다."
+        : analysisState.description;
   const activeEvents = analysisEnabled
     ? (eventModel.events.data || []).filter(
         (event) => event.lifecycle === "active",
@@ -756,15 +786,23 @@ export default function BackendApp() {
             </>
           )}
           {(page === "이벤트 이력" ||
-            (page === "대시보드" && analysisEnabled)) && (
+            page === "대시보드") && (
             <EventPanel
               key={`${session?.id}:${session?.generation}`}
               model={eventModel}
               enabled={analysisEnabled}
-              reason={analysisState.description}
+              reason={eventReason}
               busy={operation.isPending}
               onSelect={selectEvent}
               selectedId={selectedEventId}
+              newAlert={
+                newAlert &&
+                newAlert.session_id === session?.id &&
+                newAlert.generation === session?.generation
+                  ? newAlert
+                  : null
+              }
+              renderedAlerts={renderedAlerts}
               compact={page === "대시보드"}
             />
           )}
