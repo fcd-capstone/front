@@ -481,6 +481,45 @@ nav button.navActive {
   font-size: 10px;
   color: #d7c5a9;
 }
+.newAlert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin: 0 22px 14px;
+  padding: 11px 14px;
+  border: 1px solid #6c5735;
+  border-radius: 6px;
+  background: #29271f;
+  color: #f0c27e;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.newAlert span {
+  color: #d6c6ad;
+}
+.alertEvidence {
+  padding: 8px 14px;
+  border-top: 1px solid #263541;
+  background: #15212b;
+  color: #a9bac8;
+  font-size: 10px;
+  line-height: 1.8;
+}
+.alertEvidence div {
+  display: flex;
+  gap: 10px;
+}
+.alertEvidence div + div {
+  margin-top: 3px;
+}
+.alertEvidence strong {
+  flex: 0 0 72px;
+  color: #d6c6ad;
+}
+.alertEvidence span {
+  overflow-wrap: anywhere;
+}
 .priorityNote {
   padding: 0 22px 17px;
   font-size: 9px;
