@@ -19,6 +19,7 @@
 | GET    | `/sessions/{id}/events`           | 현재 재생 세대 이벤트 목록                 |
 | GET    | `/sessions/{id}/events/{eventId}` | 판단 근거·권장 조치·처리 이력              |
 | PATCH  | `/sessions/{id}/events/{eventId}` | 버전 검사를 포함한 처리 보고 저장          |
+| POST   | `/sessions/{id}/events/{eventId}/render-ack` | 화면 렌더 ACK (`event_version`) · 선택 연동 |
 | GET    | `/datasets/{datasetId}/labels`    | 실험 회차·취소·제외·오프라인 평가 마스크   |
 
 ## 분석 상태
@@ -30,6 +31,8 @@
 - confidence=null은 미제공입니다. priority.score는 설정자가 정한 검증 전 고정값이며 가중치 기반 위험도·확률·평가 정확도가 아닙니다.
 - 근거의 unit=null은 단위를 임의로 붙이지 않습니다.
 - 이벤트 목록은 REST로 1초마다 재조회합니다. SSE는 snapshot만 제공하므로 이를 이벤트 이력 스트림으로 해석하지 않습니다.
+- 대시보드는 서버가 반환한 active 이벤트의 원인·priority score/level·노드·`detected_ts`·근거 설명·권장 조치를 표시합니다. 새 알림은 세션/이벤트/버전으로 중복을 막으며 반복 폴링은 새 알림으로 취급하지 않습니다.
+- 화면 ACK는 대시보드의 알림 DOM 커밋 후 두 번의 animation frame 기회가 지난 시점에, 문서가 보이고 포커스된 경우에만 `POST /sessions/{id}/events/{eventId}/render-ack` 본문 `{event_version:int}`으로 한 번 전송합니다. endpoint 미지원·실패는 화면 동작을 막지 않습니다. 이 ACK의 시각은 렌더 후 상한일 뿐이며 시계 동기화된 정확한 표시 시각이나 사용자 인지를 뜻하지 않습니다.
 
 ## 처리 보고
 
@@ -67,3 +70,17 @@
 ## 남은 범위
 
 실험으로 검증된 규칙 확정·학습 모델 적용, 가중치 기반 우선순위, MQTT live, 과거 세션 재개·조회, 인증·감사 기록은 후속 범위입니다. 가상 데모는 `/?mode=demo`로 분리하고 서버 데이터와 혼합하지 않습니다.
+
+## FR-11 확인 및 검증
+
+현재 프론트 저장소의 README와 API 협의 문서, 코드에서 `FR-11`/`FR11` 요구사항 원문은 확인되지 않았습니다. 따라서 별도 FR-11 acceptance criteria를 추정하지 않았으며, 이 변경은 이슈에 명시된 대시보드 알림·REST 이벤트 조회·중복 방지·선택적 렌더 ACK 범위만 다룹니다. 검증된 위험도, 실시간 라이브 판정, 정확한 화면 표시 시각 기록은 구현하지 않습니다.
+
+검증 명령:
+
+```sh
+npm run build
+npm run lint
+npx playwright test tests/backend.spec.ts tests/events.spec.ts
+```
+
+`tests/events.spec.ts`는 mocked REST에서 원인·점수/등급·노드·감지 시각·근거·조치 표시, SSE 재연결 이후의 폴링 중복 방지, ACK 404 비차단 동작을 확인합니다. `tests/backend.spec.ts`는 비활성 분석과 이벤트 없는 상태가 정상 판정으로 표시되지 않는지 확인합니다. 실제 백엔드 E2E는 선택 사항이며 별도 서버가 필요합니다.

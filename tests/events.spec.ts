@@ -479,7 +479,9 @@ test("dashboard alerts use event data, dedupe polling and tolerate missing rende
   await expect(page.getByRole("status")).toContainText("node-a, node-b");
   await expect(page.getByText("PM2.5 상승 조건 충족")).toBeVisible();
   await expect(page.getByText("외부 유입 경로를 확인하세요.")).toBeVisible();
-  await expect(page.getByText("72", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "외부 환경 유입" }),
+  ).toContainText("72");
   await expect(page.getByText("high · 검증 전 설정", { exact: true })).toBeVisible();
   await expect
     .poll(() => ackBodies.length)
